@@ -2,6 +2,7 @@ from datetime import date
 
 import streamlit as st
 
+from ai_planner import HOME_NAMES, ai_available, build_clusters, itinerary_for
 from sheets_data import add_to_visit_place, mark_place_visited, load_travel_data
 from ui_helpers import apply_text_search, resolve_groups, star_rating, render_nearby
 
@@ -20,7 +21,7 @@ def _render_add_place_form(to_visit_df, logged_user):
                 new_country = st.text_input("Country", value="India")
             with c2:
                 new_cost = st.number_input("Estimated Cost (₹)", min_value=0, value=0, step=100)
-                new_best_time = st.text_input("Best Time to Visit", value="Anytime")
+                new_best_time = st.text_input("Opening hours", value="", placeholder="e.g. 9 AM – 6 PM")
                 new_ideal_for = st.text_input("Ideal For")
                 new_link = st.text_input("Google Maps Link")
                 new_rating = st.slider("Google Rating", 0.0, 5.0, 0.0, 0.1)
@@ -49,6 +50,84 @@ def _render_add_place_form(to_visit_df, logged_user):
                         st.rerun()
                     else:
                         st.error(f"Couldn't add place: {error}")
+
+
+def _render_place_line(p):
+    badge = "🔁 revisit · " if p.get("visited") else ""
+    bits = [b for b in (p.get("category"), p.get("area") or p.get("city")) if b]
+    st.markdown(f"**{p['name']}** — {badge}{' · '.join(bits)}")
+    meta = []
+    if p.get("hours"):
+        meta.append(f"🕒 {p['hours']}")
+    if p.get("rating"):
+        meta.append(f"⭐ {p['rating']:.1f}")
+    if meta:
+        st.caption("  ·  ".join(meta))
+    if str(p.get("maps_link", "")).startswith(("http://", "https://")):
+        st.link_button("🗺️ Maps", p["maps_link"], key=f"ai_map_{p['id']}")
+
+
+def _render_ai_trips(to_visit_df, visited_df):
+    if not ai_available():
+        st.info("Add a `[gemini] api_key` to `.streamlit/secrets.toml` to enable AI trip planning.")
+        return
+    st.caption("Gemini groups your wishlist into outings using road travel times (OpenStreetMap routing) "
+               "and the opening hours in your sheet, and pulls in nearby revisit-worthy places. "
+               "Suggestions, not guarantees.")
+
+    if st.button("✨ Generate trip clusters", key="ai_generate"):
+        try:
+            with st.spinner("Measuring travel times, asking Gemini…"):
+                st.session_state["ai_trips"] = build_clusters(to_visit_df, visited_df)
+        except Exception as e:
+            st.error(f"Couldn't generate trips: {e}")
+            return
+
+    data = st.session_state.get("ai_trips")
+    if not data:
+        return
+    if not data["clusters"]:
+        st.info("No clusters found. You need at least two mapped To Visit places.")
+
+    for i, c in enumerate(data["clusters"]):
+        members = [data["places"][m] for m in c.member_ids]
+        st.markdown(
+            f'<div class="section-heading">🧭 {c.name} '
+            f'<span style="font-size:0.8rem;color:var(--text-muted);font-weight:500;">'
+            f'({"🛣️ Route trip · " if c.kind == "route" else ""}{c.duration} · {len(members)} places)</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.write(c.reason)
+        for p in members:
+            _render_place_line(p)
+        if st.button("🗓️ Plan this trip", key=f"ai_plan_{i}"):
+            st.session_state[f"ai_plan_open_{i}"] = True
+        if st.session_state.get(f"ai_plan_open_{i}"):
+            try:
+                with st.spinner("Drafting itinerary…"):
+                    it = itinerary_for(c, data["places"], data["matrix"])
+            except Exception as e:
+                st.error(f"Couldn't plan this trip: {e}")
+                continue
+            st.markdown(f"**{it.summary}**")
+            for s in it.stops:
+                name = HOME_NAMES.get(s.id) or data["places"].get(s.id, {}).get("name", s.id)
+                st.markdown(f"- **{s.arrive}–{s.depart}** · {name} — {s.note}")
+            for t in it.tips:
+                st.caption(f"💡 {t}")
+
+    if data["unclustered"]:
+        with st.expander(f"Not grouped ({len(data['unclustered'])})"):
+            st.caption("The note shows the closest other place by road. No note = nothing within "
+                       "an hour's drive, so it genuinely stands alone.")
+            for p in data["unclustered"]:
+                _render_place_line(p)
+                if p.get("nearest"):
+                    st.caption(f"↳ closest: {p['nearest'][1]} ({p['nearest'][0]} min)")
+    if data["unmapped"]:
+        with st.expander(f"Unmapped — no location found ({len(data['unmapped'])})"):
+            for p in data["unmapped"]:
+                st.write(f"{p['name']} — {p['city']}")
 
 
 def _render_mark_visited(row, idx, logged_user):
@@ -127,7 +206,12 @@ def render(to_visit_df, all_df, logged_user):
                                    ["Default", "Distance (Nearest)", "Cost (Lowest)", "Rating (Highest)"],
                                    key="tv_sort")
         with fc5:
-            tv_group = st.selectbox("📁 Group by", ["None", "City", "Area/Location", "Category", "Nearby Area"], key="tv_group")
+            tv_group = st.selectbox("📁 Group by", ["None", "City", "Area/Location", "Category", "Nearby Area", "✨ AI Trips"], key="tv_group")
+
+    if tv_group == "✨ AI Trips":
+        visited_df = all_df[all_df['Visited'] == True] if 'Visited' in all_df.columns else all_df.iloc[0:0]
+        _render_ai_trips(to_visit_df, visited_df)
+        return
 
     # Apply filters
     filtered_df = apply_text_search(to_visit_df, search_query)
@@ -200,7 +284,7 @@ def render(to_visit_df, all_df, logged_user):
                         st.markdown(f"**👥 Ideal For:** {row['Ideal For']}")
 
                     if row.get('Best Time to Visit'):
-                        st.markdown(f"**🗓️ Best Time:** {row['Best Time to Visit']}")
+                        st.markdown(f"**🕒 Hours:** {row['Best Time to Visit']}")
 
                 with d2:
                     g_rating = row.get('Google Rating', 0)

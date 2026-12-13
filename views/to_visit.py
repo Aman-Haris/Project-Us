@@ -39,7 +39,6 @@ def _render_add_place_form(to_visit_df, logged_user):
                         'Estimated Cost': new_cost,
                         'Best Time to Visit': new_best_time,
                         'Ideal For': new_ideal_for,
-                        'Added By': logged_user,
                         'Google Maps Link': new_link,
                         'Google Rating': new_rating,
                     }
@@ -62,12 +61,8 @@ def _render_mark_visited(row, idx, logged_user):
 
     with st.form(f"mv_form_{idx}"):
         visited_date = st.date_input("📅 Date Visited", value=date.today())
-        cc, cd = st.columns(2)
-        with cc:
-            total_cost = st.number_input("💰 Total Cost (₹)", min_value=0,
-                                          value=int(row.get('Estimated Cost') or 0), step=100, key=f"mv_cost_{idx}")
-        with cd:
-            added_by = st.text_input("👤 Added By", value=row.get('Added By') or logged_user, key=f"mv_by_{idx}")
+        total_cost = st.number_input("💰 Total Cost (₹)", min_value=0,
+                                      value=int(row.get('Estimated Cost') or 0), step=100, key=f"mv_cost_{idx}")
         ca, cb = st.columns(2)
         with ca:
             rating_aman = st.slider("Aman's Rating", 0.0, 5.0, 4.0, 0.5, key=f"mv_ra_{idx}")
@@ -80,7 +75,6 @@ def _render_mark_visited(row, idx, logged_user):
             success, warning = mark_place_visited(row, {
                 'date_visited': visited_date,
                 'total_cost': total_cost,
-                'added_by': added_by,
                 'rating_aman': rating_aman,
                 'rating_sandra': rating_sandra,
                 'memory': memory,

@@ -133,8 +133,7 @@ def get_home_locations():
 
 def enrich_home_distance(df, homes):
     """Adds a 'Distance <Name> (km)' column per configured home, plus a unified 'Distance (km)'
-    (mean of whichever homes are configured), falling back per-row to the sheet's manually-typed
-    'Distance(kms)' when a place has no resolved coordinates."""
+    (mean of whichever homes are configured; NaN when a place has no resolved coordinates)."""
     if df.empty:
         return df
     if homes:
@@ -147,8 +146,7 @@ def enrich_home_distance(df, homes):
         computed = df[[f"Distance {name} (km)" for name in homes]].mean(axis=1, skipna=True)
     else:
         computed = pd.Series(float('nan'), index=df.index)
-    manual = df['Distance(kms)'] if 'Distance(kms)' in df.columns else pd.Series(float('nan'), index=df.index)
-    df['Distance (km)'] = computed.where(computed.notna(), manual)
+    df['Distance (km)'] = computed
     return df
 
 
@@ -258,10 +256,8 @@ def clean_dataframe(df, sheet_type="to_visit"):
         'Country': 'Country',
         'Estimated Cost': 'Estimated Cost', 'EstimatedCost': 'Estimated Cost', 'Cost': 'Estimated Cost',
         'Total Cost': 'Estimated Cost',
-        'Distance(kms)': 'Distance(kms)', 'Distance': 'Distance(kms)',
         'Best Time to Visit': 'Best Time to Visit', 'BestTime': 'Best Time to Visit',
         'Ideal For': 'Ideal For', 'IdealFor': 'Ideal For',
-        'Added By': 'Added By', 'AddedBy': 'Added By',
         'Google Maps Link': 'Google Maps Link', 'Maps Link': 'Google Maps Link',
         'Google Rating': 'Google Rating', 'Rating': 'Google Rating',
         'Memory': 'Memory', 'Revisit Worthy': 'Revisit Worthy',
@@ -275,10 +271,8 @@ def clean_dataframe(df, sheet_type="to_visit"):
         'Area/Location':     lambda x: str(x).strip() if pd.notna(x) else '',
         'Country':           lambda x: str(x).strip() if pd.notna(x) else 'India',
         'Estimated Cost':    parse_cost,
-        'Distance(kms)':     parse_distance,
         'Best Time to Visit':lambda x: str(x).strip() if pd.notna(x) else 'Anytime',
         'Ideal For':         lambda x: str(x).strip() if pd.notna(x) else '',
-        'Added By':          lambda x: str(x).strip() if pd.notna(x) else '',
         'Google Maps Link':  lambda x: str(x).strip() if pd.notna(x) and str(x).strip().startswith(('http://', 'https://')) else '',
         'Google Rating':     parse_rating,
     }
@@ -289,7 +283,7 @@ def clean_dataframe(df, sheet_type="to_visit"):
             if col in ['Place Name', 'Category', 'City']:
                 df[col] = ''
             else:
-                df[col] = '' if col not in ['Estimated Cost', 'Distance(kms)', 'Google Rating'] else 0
+                df[col] = '' if col not in ['Estimated Cost', 'Google Rating'] else 0
 
     if sheet_type == "visited":
         if 'Date Visited'     in df.columns: df['Date Visited']     = pd.to_datetime(df['Date Visited'],    errors='coerce').dt.date
@@ -314,16 +308,6 @@ def parse_cost(cost):
                 if nums: return sum(nums) / len(nums)
             except (ValueError, TypeError): pass
         try: return float(cost)
-        except (ValueError, TypeError): return 0
-    return 0
-
-
-def parse_distance(distance):
-    if pd.isna(distance) or distance == '': return 0
-    if isinstance(distance, (int, float)): return float(distance)
-    if isinstance(distance, str):
-        distance = re.sub(r'[km\s]', '', distance.lower())
-        try: return float(distance)
         except (ValueError, TypeError): return 0
     return 0
 
@@ -389,9 +373,9 @@ def _find_row_numbers(ws, place_name, city, area):
 
 def mark_place_visited(place_row, visit_details):
     """place_row: a row (dict-like) from the cleaned To Visit dataframe.
-    visit_details: {'date_visited', 'total_cost', 'added_by', 'rating_aman', 'rating_sandra',
-    'memory', 'revisit_worthy'} — total_cost/added_by are user-editable in the form, defaulting
-    to the To Visit row's values but not required to match them.
+    visit_details: {'date_visited', 'total_cost', 'rating_aman', 'rating_sandra',
+    'memory', 'revisit_worthy'} — total_cost is user-editable in the form, defaulting
+    to the To Visit row's value but not required to match it.
     Appends to Visited, then deletes the matching row from To Visit only if exactly one match
     is found in the live sheet — otherwise leaves To Visit untouched and returns a warning
     asking you to remove it by hand, rather than risk deleting the wrong row.
@@ -413,11 +397,9 @@ def mark_place_visited(place_row, visit_details):
             'Location': area,
             'Country': place_row.get('Country', ''),
             'Total Cost': visit_details.get('total_cost', place_row.get('Estimated Cost', '')),
-            'Distance': place_row.get('Distance(kms)', ''),
             'Date Visited': visit_details['date_visited'],
             'Rating (Aman)': visit_details['rating_aman'],
             'Rating (Sandra)': visit_details['rating_sandra'],
-            'Added By': visit_details.get('added_by') or place_row.get('Added By', ''),
             'Google Maps Link': place_row.get('Google Maps Link', ''),
             'Memory': visit_details['memory'],
             'Revisit Worthy': visit_details['revisit_worthy'],

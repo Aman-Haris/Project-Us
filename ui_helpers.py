@@ -98,9 +98,6 @@ def find_nearby(all_places_df, row, n=3, max_km=5):
     pool = pool[~pool.index.duplicated(keep='first')]
     if pool.empty:
         return pool
-    if 'Distance(kms)' in pool.columns:
-        ref_dist = row.get('Distance(kms)', 0) or 0
-        pool = pool.assign(_diff=(pool['Distance(kms)'].fillna(0) - ref_dist).abs()).sort_values('_diff')
     return pool.head(n)
 
 
